@@ -1,0 +1,78 @@
+import dgram from 'dgram';
+import { exec } from 'child_process';
+
+const UDP_PORT = 8002;
+const HOST = '0.0.0.0';
+
+const TRIGGER_MSG = 'message_from_sput_tool';
+const NO_TRIGGER_TIMEOUT = 60 * 1000; // 1 minute
+
+const udpServer = dgram.createSocket('udp4');
+
+let triggerCmdExecuted = false;
+let noTriggerTimer = null;
+
+// -------------------------------
+
+function runCommand(cmd) {
+  exec(cmd, (err, stdout, stderr) => {
+    if (err) {
+      console.error(`CMD error: ${err.message}`);
+      return;
+    }
+    if (stderr) console.error(stderr);
+    console.log(`\n--- CMD OUTPUT (${cmd}) ---\n${stdout}`);
+  });
+}
+
+// -------------------------------
+
+function startNoTriggerTimer() {
+  if (noTriggerTimer) clearTimeout(noTriggerTimer);
+
+  noTriggerTimer = setTimeout(() => {
+    if (!triggerCmdExecuted) {
+      console.log('\n⏰ Trigger message NOT received for 1 minute');
+      console.log('➡️ Executing: ls -ls\n');
+      runCommand('ls -ls');
+    }
+  }, NO_TRIGGER_TIMEOUT);
+}
+
+// -------------------------------
+
+udpServer.on('listening', () => {
+  const addr = udpServer.address();
+  console.log(`✅ UDP listening on ${addr.address}:${addr.port}`);
+  startNoTriggerTimer(); // start timer at boot
+});
+
+// -------------------------------
+
+udpServer.on('message', (msg, rinfo) => {
+  const message = msg.toString().trim();
+
+  // PRINT EVERY MESSAGE (CONTINUE)
+  console.log(`📩 ${rinfo.address}:${rinfo.port} -> "${message}"`);
+
+  // CHECK ONLY SPECIFIC MESSAGE
+  if (message === TRIGGER_MSG && !triggerCmdExecuted) {
+    console.log('\n🎯 Trigger message received');
+    console.log('▶️ Executing: ls\n');
+    runCommand('ls');
+
+    triggerCmdExecuted = true;
+    clearTimeout(noTriggerTimer); // stop timeout once triggered
+  }
+});
+
+// -------------------------------
+
+udpServer.bind(UDP_PORT, HOST);
+
+// -------------------------------
+
+process.on('SIGINT', () => {
+  console.log('\n🛑 Server stopped');
+  udpServer.close(() => process.exit(0));
+});
