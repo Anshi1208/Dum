@@ -1,0 +1,169 @@
+####################################
+ptcs@ptcs-X642ES-IM-AA:~/Desktop/networkfile$ cat 01-bridge.yaml 
+######################################
+########## bridge enabled file  #############
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    enp2s0: {}
+    enp3s0: {}
+  bridges:
+    br0:
+      interfaces: [enp2s0, enp3s0]
+      addresses: [192.168.0.243/16]
+      parameters:
+        stp: true
+        forward-delay: 4
+
+
+#######################################
+ptcs@ptcs-X642ES-IM-AA:~/Desktop/networkfile$ cat 01-network.yaml 
+########bridge disabled file ###############
+
+network:
+  version: 2
+  renderer: NetworkManager
+ptcs@ptcs-X642ES-IM-AA:~/Desktop/networkfile$ cat /etc/netplan/01-network-manager-all.yaml 
+network:
+  version: 2
+  renderer: NetworkManager
+
+
+
+#################################
+######cmd which one I need to run after enabling 
+#############################₹###
+sudo netplan apply
+sudo  systemctl restart NetworkManager
+sudo netplan apply
+
+#################################
+######cmd which one I need to run after disabling 
+#############################₹###
+
+#!/bin/bash
+# =========================================
+# Netplan Bridge Enable / Disable
+# =========================================
+
+set -e
+
+ACTIVE_FILE="/etc/netplan/01-network-manager-all.yaml"
+LOCKFILE="/tmp/bridgeControl.lock"
+
+log() {
+  echo "[bridgeControl] $1"
+}
+
+# ---------- LOCK ----------
+lock() {
+  exec 9>"$LOCKFILE"
+  flock -n 9 || {
+    echo "[bridgeControl] Another bridge operation is already running"
+    exit 1
+  }
+}
+
+apply_netplan() {
+  log "Applying netplan"
+  netplan apply
+
+  log "Restarting NetworkManager"
+  systemctl restart NetworkManager
+}
+
+# ---------- BRIDGE ENABLE ----------
+enable_bridge() {
+  lock
+  log "Enabling bridge"
+
+  cat > "$ACTIVE_FILE" <<'EOF'
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    enp2s0: {}
+    enp3s0: {}
+  bridges:
+    br0:
+      interfaces: [enp2s0, enp3s0]
+      addresses: [192.168.0.243/16]
+      parameters:
+        stp: true
+        forward-delay: 4
+EOF
+
+  chmod 600 "$ACTIVE_FILE"
+  apply_netplan
+
+  log "✅ Bridge ENABLED"
+}
+
+# ---------- BRIDGE DISABLE ----------
+disable_bridge() {
+  lock
+  log "Disabling bridge"
+
+  cat > "$ACTIVE_FILE" <<'EOF'
+network:
+  version: 2
+  renderer: NetworkManager
+EOF
+
+  chmod 600 "$ACTIVE_FILE"
+  apply_netplan
+
+  # Safe cleanup (no failure even if already removed)
+  ip link set br0 down || true
+  ip link set enp2s0 up || true
+  ip link set enp3s0 up || true
+  ip link delete br0 type bridge || true
+
+  log "✅ Bridge DISABLED"
+}
+
+# ---------- STATUS ----------
+status_bridge() {
+  if ip link show br0 &>/dev/null; then
+    echo "Bridge: ENABLED"
+    ip a show br0
+    bridge link
+  else
+    echo "Bridge: DISABLED"
+    ip a
+  fi
+}
+
+# ---------- HELP ----------
+show_help() {
+  echo "Usage:"
+  echo "  sudo ./bridge_control.sh enable   # Enable bridge"
+  echo "  sudo ./bridge_control.sh disable  # Disable bridge"
+  echo "  sudo ./bridge_control.sh status   # Show status"
+}
+
+# ---------- MAIN ----------
+case "${1:-}" in
+  enable)
+    enable_bridge
+    ;;
+  disable)
+    disable_bridge
+    ;;
+  status)
+    status_bridge
+    ;;
+  *)
+    show_help
+    exit 0
+    ;;
+esac
+
+sudo netplan apply
+sudo  systemctl restart NetworkManager
+sudo netplan apply
+sudo ip link set br0 down
+sudo ip link set enp2s0 up
+sudo ip link set enp3s0 up
+sudo ip link delete br0 type bridge
